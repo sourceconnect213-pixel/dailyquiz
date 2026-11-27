@@ -1,0 +1,79 @@
+name: ICT Daily Quiz Telegram Sync
+
+on:
+  schedule:
+    - cron: "47 * * * *"   # every hour; the quiz is posted around 10:00 PM Sri Lanka time
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-quiz-telegram-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: pip install pymupdf pillow telethon google-api-python-client google-auth
+
+      - name: 1. Copy complete quiz pairs already in Google Drive (backfill)
+        env:
+          GOOGLE_OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_JSON }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python scripts/bootstrap_drive_sources.py
+
+      - name: 2. Download new Quiz + Marking PDFs from Telegram
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          TELEGRAM_CHANNEL: ${{ vars.TELEGRAM_CHANNEL || 'ictfromabc28' }}
+        run: python scripts/telegram_ingest.py
+
+      - name: Anything new?
+        id: check
+        run: |
+          NEW=$(python - <<'PY'
+          import json, os
+          q = set()
+          for p in ("/tmp/drive-bootstrap.json", "/tmp/telegram-ingest.json"):
+              if os.path.exists(p):
+                  q |= {int(r["quiz"]) for r in json.load(open(p)).get("quizzes", [])}
+          print(", ".join(f"Quiz {n:02d}" for n in sorted(q)))
+          PY
+          )
+          echo "list=$NEW" >> "$GITHUB_OUTPUT"
+          if [ -n "$NEW" ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "new=false" >> "$GITHUB_OUTPUT"; echo "No new quiz."; fi
+
+      - name: 3. Crop questions + markings and verify answers
+        if: steps.check.outputs.new == 'true'
+        run: |
+          rm -f repairs/q14-marking-q02.part*.b64
+          cat repairs/q14-clean/part* > repairs/q14-marking-q02.part0.b64
+          python scripts/process_incoming_auto.py
+
+      - name: 4. Upload raw PDFs and crops to Google Drive
+        if: steps.check.outputs.new == 'true'
+        env:
+          GOOGLE_OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_JSON }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python scripts/sync_google_drive.py
+
+      - name: 5. Commit only the source PDFs (Vercel rebuilds + deploys)
+        if: steps.check.outputs.new == 'true'
+        run: |
+          git checkout -- quiz-data.json repairs
+          git config user.name "daily-quiz-bot"
+          git config user.email "daily-quiz-bot@users.noreply.github.com"
+          git add incoming/*.pdf
+          git diff --cached --quiet || { git commit -m "Add ${{ steps.check.outputs.list }} from Telegram/Drive"; git push; }

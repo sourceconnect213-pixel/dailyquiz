@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from google.oauth2 import service_account
+from drive_auth import drive_credentials, has_drive_credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 
@@ -109,14 +109,12 @@ def write_report(quizzes: list[int], start: int) -> None:
 
 def main() -> None:
     start = highest_source_quiz()
-    raw_credentials = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
-    if not raw_credentials:
+    if not has_drive_credentials():
         write_report([], start)
-        print("Drive source bootstrap skipped: GOOGLE_SERVICE_ACCOUNT_JSON is not configured.")
+        print("Drive source bootstrap skipped: no Google Drive secret (GOOGLE_OAUTH_JSON) is configured.")
         return
 
-    info = json.loads(raw_credentials)
-    credentials = service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+    credentials = drive_credentials()
     service = build("drive", "v3", credentials=credentials, cache_discovery=False)
     folders = list_quiz_folders(service)
 

@@ -5,7 +5,7 @@ import mimetypes
 import os
 from pathlib import Path
 
-from google.oauth2 import service_account
+from drive_auth import drive_credentials, has_drive_credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
@@ -136,9 +136,8 @@ def report_quizzes() -> list[int]:
 
 
 def main() -> None:
-    raw_credentials = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
-    if not raw_credentials:
-        print("Drive sync skipped: GOOGLE_SERVICE_ACCOUNT_JSON is not configured.")
+    if not has_drive_credentials():
+        print("Drive sync skipped: no Google Drive secret (GOOGLE_OAUTH_JSON) is configured.")
         return
 
     quizzes = report_quizzes()
@@ -146,8 +145,7 @@ def main() -> None:
         print("Drive sync: no new or backfilled quiz pair to upload.")
         return
 
-    info = json.loads(raw_credentials)
-    credentials = service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+    credentials = drive_credentials()
     service = build("drive", "v3", credentials=credentials, cache_discovery=False)
 
     for quiz in quizzes:
