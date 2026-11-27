@@ -24,7 +24,13 @@ def main() -> None:
             )
             break
 
-        answers = base.process_quiz(next_quiz, pair["question"], pair["marking"])
+        try:
+            answers = base.process_quiz(next_quiz, pair["question"], pair["marking"])
+        except Exception as exc:
+            # Never publish a quiz whose answers could not be verified; keep
+            # every earlier verified quiz and stop the sequence here.
+            print(f"Quiz {next_quiz:02d}: NOT published — {exc}")
+            break
         manifest["answers"].append(answers)
         print(f"Quiz {next_quiz:02d}: answers={answers}")
 

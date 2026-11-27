@@ -140,7 +140,8 @@ def main() -> None:
         print("Drive sync skipped: no Google Drive secret (GOOGLE_OAUTH_JSON) is configured.")
         return
 
-    quizzes = report_quizzes()
+    published = len(json.loads((ROOT / "quiz-data.json").read_text(encoding="utf-8"))["answers"])
+    quizzes = [q for q in report_quizzes() if q <= published]
     if not quizzes:
         print("Drive sync: no new or backfilled quiz pair to upload.")
         return
